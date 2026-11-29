@@ -1,0 +1,7 @@
+﻿PASS  CA file loads (p = 4294967291, alpha = 1000005)
+PASS  get_certificate for mperkin2 verifies and is byte-identical to the fixture
+PASS  op_get_certificate for mperkin2 returns a VerifiedCert
+PASS  get_certificate for nocert-test-0 gives 'no certificate for that user'
+PASS  a cert_username with a dot is refused before sending
+
+All 5 steps passed.
