@@ -12,5 +12,3 @@ K5JkRJ0Ih+qEoJ8e2BQNNUVU8+8nVML/u3de8daTutc7V/Von3KIp+dRSj9xkWBG
 o8BqiYS6Ply8WiFkoWWuFCVKTr0qJ17olRUY2l6uAU8hsijcH0wqqKBRGA0+z7Uq
 oQIDAQAB
 -----END PUBLIC KEY-----
-
-C:\Users\hp\Desktop\ioyelaja_Applied_Cryptography_Lab3\ioyelaja_Applied_Cryptography_Lab3\crypto_client
