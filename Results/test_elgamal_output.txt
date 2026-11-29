@@ -1,0 +1,13 @@
+﻿PASS  known answer: the section 10 vector gives exactly the 11 expected lines
+PASS  format: 11 lines of 12 base64 characters, each followed by CRLF, 154 bytes, nothing else
+PASS  format: the same holds with random k
+PASS  round trip: 5 random test private keys recover the original 44 characters
+PASS  round trip: with the fixed ks and another key text
+PASS  fresh k: two encryptions of the same key differ (in every line) and both decrypt
+PASS  fresh k: eleven identical groups still give eleven different lines
+PASS  fresh k: random k is drawn once per group, from 0..p-3 plus 1
+PASS  random_k: gives 1 at the low end and p - 2 at the high end
+PASS  encrypt_group: x >= p, wrong group size and k out of range are refused
+PASS  encrypt_key_text: wrong length, non-ASCII, beta 1 or p-1 and bad ks are refused; bytes input works
+
+All checks passed.
