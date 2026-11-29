@@ -1,0 +1,23 @@
+﻿PASS  CA file: p = 4294967291, alpha = 1000005, 2048-bit RSA key
+PASS  CA file: found from the script location, not the working directory
+PASS  CA file: prose, label and stray trailing line are ignored; CRLF file works
+PASS  CA file: missing file, missing or duplicated p/alpha, no PEM, bad PEM, non-RSA key and non-text file are refused
+PASS  fixture: the unmodified certificate verifies (all five checks)
+PASS  fixture: parsed values, signed bytes are lines 1-5 with CRLF, 256-byte signature
+PASS  changing any one character of lines 1-5 is rejected (137 at format, 8 at signature)
+PASS  format: '=' changed in each of lines 1-4
+PASS  format: a digit turned into a letter in lines 1, 2 and 4
+PASS  format: extra or missing spaces, leading zero, sign, underscore, bad username, trailing space
+PASS  format: hyphen line with 39, 41 hyphens, and 40 characters with one hyphen replaced by '='
+PASS  format: LF endings, missing final CRLF, extra or blank lines, bare CR/LF, non-ASCII
+PASS  format: signature line with 255 or 257 bytes, empty, URL-safe, spaces, non-canonical base64
+PASS  signature: any digit of lines 1, 2 and 4 changed to another digit
+PASS  signature: any character of the username changed to another valid one
+PASS  signature line: changing any one character is rejected (format or signature)
+PASS  signature: a certificate does not verify under a different CA key
+PASS  username: a different or differently-cased requested ID fails check 3
+PASS  parameters: p or alpha different from the pre-installed values fails check 4
+PASS  public key range: 1 and p-1 (and anything outside 2..p-2) fail; 2 and p-2 pass
+PASS  order: format, then signature, then username, then parameters
+
+All checks passed.
