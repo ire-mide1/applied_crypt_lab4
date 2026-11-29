@@ -1,6 +1,6 @@
 # Lab 4 — Design (v1)
 
-Based on `crypto_message_spec_v3.md`, `Requirements_v2.md` and the code in `crypto_client/`. No code has been written. Section numbers like "R§5" refer to Requirements_v2.md, and "S§13" to the spec.
+Based on `crypto_message_spec_v3.md`, `Requirements_v2.md` and the code in `crypto_client/`. No code has been written.
 
 ## 1. Files and their purpose
 
@@ -8,12 +8,12 @@ Based on `crypto_message_spec_v3.md`, `Requirements_v2.md` and the code in `cryp
 |---|---|---|
 | `crypto_client/client.py` | changed | Stays the home of networking, file helpers, the `op_*` wrappers and the Tkinter GUI. Gains `get_certificate`, the two new operations, and the new GUI controls. Existing behaviour is unchanged. |
 | `crypto_client/certs.py` | new | CA file parsing and certificate verification. It has no Tk and no sockets, so the tests can import it directly. |
-| `crypto_client/elgamal.py` | new | El Gamal encryption of the 44-character AES key text (R§7). It uses only Python integers and `pow`. |
-| `crypto_client/test_certs.py` | new | R§10 steps 1 and 2, offline. It uses the fixture `test_data/mperkin2_test.cert`. |
-| `crypto_client/test_elgamal.py` | new | R§10 step 3, offline: known-answer vector, round trip with a test-only decrypt, format, and freshness of k. |
+| `crypto_client/elgamal.py` | new | El Gamal encryption of the 44-character AES key text (Requirements section 7). It uses only Python integers and `pow`. |
+| `crypto_client/test_certs.py` | new | Requirements section 10 steps 1 and 2, offline. It uses the fixture `test_data/mperkin2_test.cert`. |
+| `crypto_client/test_elgamal.py` | new | Requirements section 10 step 3, offline: known-answer vector, round trip with a test-only decrypt, format, and freshness of k. |
 | `crypto_client/test_cert_files.py` | new | Offline tests of the file-side helpers added to `client.py`: ID validation, output names, and the write-the-set-or-nothing behaviour. |
-| `crypto_client/test_real_certs.py` | new | R§10 step 4, run by you against the real server. It is interactive like `test_real_server.py`: it prompts for IP, port and username and never prints or saves them. |
-| `crypto_client/test_vectors.py`, `test_files.py`, `test_real_server.py` | unchanged | Must keep passing (R§10). |
+| `crypto_client/test_real_certs.py` | new | Requirements section 10 step 4, run by you against the real server. It is interactive like `test_real_server.py`: it prompts for IP, port and username and never prints or saves them. |
+| `crypto_client/test_vectors.py`, `test_files.py`, `test_real_server.py` | unchanged | Must keep passing (Requirements section 10). |
 | `crypto_client/test_data/mperkin2_test.cert` | exists | 501-byte fixture. `.gitattributes` marks `*.cert` as binary so git never rewrites the CRLFs. |
 | `Pre_installed_CA_information.txt` | exists | Read-only trust anchor. |
 
@@ -32,13 +32,14 @@ Based on `crypto_message_spec_v3.md`, `Requirements_v2.md` and the code in `cryp
 - `VerifiedCert` (frozen dataclass): `username`, `public_key` (β, an int), `raw` (the exact certificate bytes). Only `verify_certificate` creates one, so holding one means all five checks passed.
 
 **Functions**
-- `default_ca_path()`: the repo root's CA file, worked out from `__file__` (`Path(__file__).resolve().parent.parent / CA_FILE_NAME`), never from the working directory (R§3).
-- `load_ca_info(path=None) -> CAInfo`: reads the file as text and picks out only three things (R§3):
+- `default_ca_path()`: the repo root's CA file, worked out from `__file__` (`Path(__file__).resolve().parent.parent / CA_FILE_NAME`), never from the working directory (Requirements section 3).
+- `load_ca_info(path=None) -> CAInfo`: reads the file as text and picks out only three things (Requirements section 3):
   - the single line `p = <digits>`,
   - the single line `alpha = <digits>`,
   - the single PEM block `-----BEGIN PUBLIC KEY----- … -----END PUBLIC KEY-----`.
 
-  Everything else is ignored, including the prose line, the `CA public RSA key = ` label and any stray line. The PEM is loaded with `serialization.load_pem_public_key` and must be an RSA key (`isinstance(..., RSAPublicKey)`). Missing file, missing or duplicated item, bad PEM or non-RSA key all raise `CAFileError` with a short message. It does not compare against `4294967291` or `1000005`; those are test assertions only (R§3).- `parse_certificate(data) -> ParsedCert` (internal): check 1, strict format (R§5.1). Steps in order; each failure raises `CertRejected("format", reason)`:
+  Everything else is ignored, including the prose line, the `CA public RSA key = ` label and any stray line. The PEM is loaded with `serialization.load_pem_public_key` and must be an RSA key (`isinstance(..., RSAPublicKey)`). Missing file, missing or duplicated item, bad PEM or non-RSA key all raise `CAFileError` with a short message. It does not compare against `4294967291` or `1000005`; those are test assertions only (Requirements section 3).
+- `parse_certificate(data) -> ParsedCert` (internal): check 1, strict format (Requirements section 5.1). Steps in order; each failure raises `CertRejected("format", reason)`:
   1. `data` decodes as ASCII.
   2. It ends with CRLF. Splitting on `\r\n` gives exactly six lines plus one empty string. No line contains a bare `\r` or `\n`. No line is empty.
   3. Lines 1 to 4 fully match their patterns, with one space on each side of `=`. The numbers use `(0|[1-9][0-9]*)` and ASCII digits only (never `\d`). The username matches `CERT_USERNAME_RE`.
@@ -59,7 +60,7 @@ Based on `crypto_message_spec_v3.md`, `Requirements_v2.md` and the code in `cryp
 - `ElGamalError(Exception)`: a safe message (used when x ≥ p, or the key text is not 44 bytes, and similar).
 - `random_k(p)`: `secrets.randbelow(p - 2) + 1`.
 - `encrypt_group(group4, beta, p, alpha, k) -> bytes`: for one 4-byte group, reads x as big-endian, stops with `ElGamalError` if x ≥ p, computes `sigma = pow(alpha, k, p)`, `delta = pow(beta, k, p)`, `y2 = x * delta % p`, and returns `sigma` as 4 bytes followed by `y2` as 4 bytes, big-endian.
-- `encrypt_key_text(key_text, beta, p, alpha, ks=None) -> bytes`: the whole file (R§7).
+- `encrypt_key_text(key_text, beta, p, alpha, ks=None) -> bytes`: the whole file (Requirements section 7).
   1. `key_text` (str or ASCII bytes) must be exactly 44 ASCII bytes.
   2. It checks `2 ≤ beta ≤ p − 2` again as defence in depth.
   3. It splits the text into 11 groups.
@@ -67,7 +68,7 @@ Based on `crypto_message_spec_v3.md`, `Requirements_v2.md` and the code in `cryp
   5. It base64-encodes each 8-byte result to 12 characters.
   6. It returns the 11 lines joined, each followed by `\r\n`, as ASCII bytes with no other content.
 
-  There is no decrypt function here. The tests carry their own test-only decrypt (R§10 step 3).
+  There is no decrypt function here. The tests carry their own test-only decrypt (Requirements section 10 step 3).
 
 ### 2.3 `client.py`: network layer
 
@@ -75,7 +76,7 @@ Based on `crypto_message_spec_v3.md`, `Requirements_v2.md` and the code in `cryp
 - `MAX_CERT_REPLY = 4096` and `NO_CERT_DETAIL = "no certificate for that user"`.
 - `request_get_certificate(host, port, username, cert_username) -> bytes | None`:
   - the exchange uses `type="get_certificate"`, `extra={"cert_username": cert_username}`, `expect="certificate_result"`, `max_payload=MAX_CERT_REPLY`;
-  - if the exchange raises `ServerError` and `exc.detail == NO_CERT_DETAIL`, it returns `None`; any other `ServerError` propagates as the generic server error (R§4);
+  - if the exchange raises `ServerError` and `exc.detail == NO_CERT_DETAIL`, it returns `None`; any other `ServerError` propagates as the generic server error (Requirements section 4);
   - on success it returns the payload bytes exactly as received.
   - It also checks `cert_username` against `CERT_USERNAME_RE` and raises a `ClientError` if it is invalid, so a bad name can never reach the wire even if a caller forgets.
 
@@ -94,16 +95,16 @@ Based on `crypto_message_spec_v3.md`, `Requirements_v2.md` and the code in `cryp
   4. return the three payloads (`cert.raw`, the plain key text and the encrypted file bytes), writing nothing.
 
   The worker's result holds secret data in memory only. It is never printed or logged.
-- `write_files_together(items)` (`items` is a list of `(path, bytes)`): writes every item to a temporary name in its folder, then replaces the real names with `os.replace`. If any temporary write fails, it removes the temporaries it made and raises a `ClientError`, so a failed run leaves the existing files untouched. This gives "all of them or none" (R§8) as far as the operating system allows. The plain key is written with no trailing newline (R§6).
+- `write_files_together(items)` (`items` is a list of `(path, bytes)`): writes every item to a temporary name in its folder, then replaces the real names with `os.replace`. If any temporary write fails, it removes the temporaries it made and raises a `ClientError`, so a failed run leaves the existing files untouched. This gives "all of them or none" (Requirements section 8) as far as the operating system allows. The plain key is written with no trailing newline (Requirements section 6).
 - `write_certificate(cert, folder)`: writes `<id>.cert` byte for byte (single item through the same function).
-- The header comment at the top of `client.py` is updated to say four network requests (R§12).
+- The header comment at the top of `client.py` is updated to say four network requests (Requirements section 12).
 
 ### 2.5 `client.py`: App methods (GUI layer)
 
-- `load_ca()`: called once in `__init__`. It sets `self.ca` or `self.ca_error` (see §4).
+- `load_ca()`: called once in `__init__`. It sets `self.ca` or `self.ca_error` (see section 4).
 - `require_ca()`: raises `ClientError(self.ca_error)` if the CA file did not load.
-- `do_get_certificate()` and `do_encrypt_aes_key()`: the two handlers. They are described step by step in §3.
-- `handle_exception` gets new branches (§5). `set_status` and `STATUS_COLOURS` are unchanged.
+- `do_get_certificate()` and `do_encrypt_aes_key()`: the two handlers. They are described step by step in section 3.
+- `handle_exception` gets new branches (section 5). `set_status` and `STATUS_COLOURS` are unchanged.
 
 ## 3. Message flows
 
@@ -121,29 +122,29 @@ Main thread, on Run:
 7. `start_worker(op_get_certificate, ...)`.
 
 Worker thread:
-8. `request_get_certificate` opens a new TCP connection, sends the header with `type`, `username`, `payload_len: 0`, `cert_username` (spec S§4.1), reads one reply, and closes.
+8. `request_get_certificate` opens a new TCP connection, sends the header with `type`, `username`, `payload_len: 0`, `cert_username` (spec section 4.1), reads one reply, and closes.
 9. `no certificate for that user` gives `None`. A reply over 4,096 bytes gives `ClientError("Unexpected reply from server.")`. Another `error` gives `ServerError`.
 10. `certs.verify_certificate` runs the five checks in order and stops at the first failure with `CertRejected`.
 11. Return the `VerifiedCert`.
 
 Main thread, via the results queue:
 12. `None`: status `No certificate for that user`, black, no `ERROR:` prefix. Nothing is written.
-13. `VerifiedCert`: write `<id>.cert` from `cert.raw`, then show `Certificate VERIFIED for <id>. Saved <id>.cert.` in green. (The "Saved …" part is a small addition to R§5's wording; tell me if you want the bare sentence only.)
-14. An exception goes through `handle_exception` (§5). A rejected certificate is shown red and is never saved.
+13. `VerifiedCert`: write `<id>.cert` from `cert.raw`, then show `Certificate VERIFIED for <id>. Saved <id>.cert.` in green. (The "Saved …" part is a small addition to Requirements section 5's wording; tell me if you want the bare sentence only.)
+14. An exception goes through `handle_exception` (section 5). A rejected certificate is shown red and is never saved.
 
 ### 3.2 Encrypt AES Key for User
 
 Main thread, on Run:
 1. `busy` check, then `require_ca()`.
 2. `connection()` and `validate_andrew_id` on the recipient field.
-3. If My Andrew ID is empty, fill it from Username. Then `validate_andrew_id` on it (R§9).
+3. If My Andrew ID is empty, fill it from Username. Then `validate_andrew_id` on it (Requirements section 9).
 4. `askdirectory` for the folder (cancel means nothing happens).
 5. Compute the three target paths: `<recipient>.cert`, the encrypted key file and the plain key file.
 6. `confirm_replace` of the three as one set: if any exist, one question lists them. The note warns that replacing the plain key invalidates what was sent earlier. Declining raises `Cancelled` and nothing is touched.
 7. `start_worker(op_encrypt_aes_key, ...)`.
 
 Worker thread:
-8. Fetch the recipient's certificate over a new connection and verify all five checks, exactly as in 3.1 steps 8 to 10. It always fetches again; a saved `.cert` is never used (R§9).
+8. Fetch the recipient's certificate over a new connection and verify all five checks, exactly as in 3.1 steps 8 to 10. It always fetches again; a saved `.cert` is never used (Requirements section 9).
 9. If the certificate is missing or rejected, the worker returns or raises here, and **no key is generated**.
 10. Generate the AES key with `secrets.token_bytes(32)` and its 44-character text.
 11. El Gamal encrypt the text under β, with a fresh k for each group.
@@ -154,7 +155,7 @@ Main thread:
 14. Result: `write_files_together` writes `<recipient>.cert`, the encrypted key file and the plain key file. Status: `Encrypted AES key for <recipient>. Wrote <names>.` in black. It never includes the key or any k.
 15. An exception goes through `handle_exception`; because the worker writes nothing, a failed run leaves the folder as it was.
 
-**Folder before worker.** Both flows ask for the folder before the network call, as R§3 and R§4 require. A rejected certificate or a "no certificate" answer therefore wastes a dialog, but nothing is ever written until all checks have passed.
+**Folder before worker.** Both flows ask for the folder before the network call, as Requirements section 3 and Requirements section 4 require. A rejected certificate or a "no certificate" answer therefore wastes a dialog, but nothing is ever written until all checks have passed.
 
 ## 4. GUI changes
 
@@ -193,7 +194,7 @@ All exceptions end up in `App.handle_exception`, the one place that turns them i
 - Nothing is written from the worker. All file writes happen in the "done" callback on the main thread, after every check has passed.
 - The AES key and k values exist only in function locals and in the file bytes being written. They are not stored on `App`, not logged, and not put in the status line or in exception text.
 
-## 6. Test plan (mapping to R§10)
+## 6. Test plan (mapping to Requirements section 10)
 
 1. **CA parsing** (`test_certs.py`): the real file gives `p = 4294967291`, `alpha = 1000005` and a 2048-bit RSA key; a temp file with a stray trailing line still parses; a missing file, a missing item and a non-RSA PEM are rejected.
 2. **Certificate checks** (`test_certs.py`, fixture): each case asserts the specific check that fails.
@@ -205,7 +206,7 @@ All exceptions end up in `App.handle_exception`, the one place that turns them i
    - LF line endings: **format**;
    - requested username different: **username**;
    - public key set to 1 or p−1 in a test-built certificate: **public key range**. (This needs a certificate whose signature still matches. The tests therefore call the check with a modified `ParsedCert`, or test `check_range` through a small internal function, not through a forged signature.)
-3. **El Gamal** (`test_elgamal.py`): the known-answer vector in R§10 with the given `ks`; the round trip with a test-only decrypt; 11 lines of 12 characters each ending in CRLF; two runs on the same key differ.
+3. **El Gamal** (`test_elgamal.py`): the known-answer vector in Requirements section 10 with the given `ks`; the round trip with a test-only decrypt; 11 lines of 12 characters each ending in CRLF; two runs on the same key differ.
 4. **Real server** (`test_real_certs.py`, run by you): `mperkin2` verifies and is byte-identical to the fixture; `nocert-test-0` gives "No certificate for that user".
 5. **GUI**: manual, last.
 6. **End to end**: manual, with the instructor.
@@ -214,7 +215,20 @@ All exceptions end up in `App.handle_exception`, the one place that turns them i
 
 ## 7. Points for you to confirm
 
-1. **Range-check test.** R§10 asks for a failing β of 1 or p−1, but a forged signature can't be built without the CA's private key. Decided: test check 5 directly on a parsed certificate, not through a full forged file.
+1. **Range-check test.** Requirements section 10 asks for a failing β of 1 or p−1, but a forged signature can't be built without the CA's private key. Decided: test check 5 directly on a parsed certificate, not through a full forged file.
 2. **Added sanity check on the CA file** (`p ≥ 5`, `1 < alpha < p`): dropped. The pre-installed file is the trust anchor and the tests assert its values.
-3. **"Saved …" in the success message** in §3.1 step 13: decided, keep "Saved <id>.cert." because it tells the user where the file went.
-4. **Extra test files** (`test_cert_files.py`, `test_real_certs.py`) and the `max_payload` parameter on `read_message` and `exchange` are additions beyond R§10 and R§12. Decided: approved. `max_payload` is how the 4,096-byte cap is implemented, and `test_real_certs.py` is needed for the real-server step.
+3. **"Saved …" in the success message** in section 3.1 step 13: decided, keep "Saved <id>.cert." because it tells the user where the file went.
+4. **Extra test files** (`test_cert_files.py`, `test_real_certs.py`) and the `max_payload` parameter on `read_message` and `exchange` are additions beyond Requirements section 10 and Requirements section 12. Decided: approved. `max_payload` is how the 4,096-byte cap is implemented, and `test_real_certs.py` is needed for the real-server step.
+
+## 8. Changes from design
+
+What was built differently from this design, and why.
+
+| Change | Reason |
+|---|---|
+| The GUI step (section 2.5, section 3, section 4) was written in a separate Claude chat, not in Claude Code. | The Claude Code credit ran out after the network and file layer was finished. The GUI follows section 3 and section 4 exactly; I ran it and all tests myself. |
+| `request_get_certificate` also checks `cert_username` locally, and the name helpers reject IDs that could escape the chosen folder. | A bad Andrew ID can never reach the wire or a file path, even if a caller forgets to validate. |
+| `write_files_together` also keeps backups of files it replaces and restores them if a later rename fails, not only removing temporaries. | section 2.4 promised "existing files untouched" on failure; restoring backups is what makes that true during the replace step as well. |
+| Two test-helper bugs in `test_cert_files.py` were fixed: a Windows connection reset on an over-cap reply, and a hang when the fake reply never closed. | Both were in the test code, not in `client.py`. The client behaved correctly in both cases. |
+| The Encrypt AES Key for User confirmation note reads "All three files are replaced together" even when only `<recipient>.cert` exists. | Cosmetic wording; noted, left as is. |
+
