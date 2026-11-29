@@ -1,0 +1,23 @@
+﻿PASS  Andrew ID: trimmed, case kept, 1-32 of A-Z a-z 0-9 _ -, no dot; USERNAME_RE unchanged
+PASS  names: <id>.cert, <recipient>_<sender>_encrypted_AES_key.txt and _plain_AES_key.txt; unsafe IDs refused
+PASS  get_certificate: request header has type, username, payload_len 0 and cert_username
+PASS  get_certificate: the certificate_result payload is returned byte for byte
+PASS  get_certificate: 'no certificate for that user' returns None, not an exception
+PASS  get_certificate: any other error reply (or a different wording) stays a ServerError
+PASS  get_certificate: 4,096 bytes allowed; 4,097 and 1,000,000 give 'Unexpected reply from server.'
+PASS  get_certificate: wrong reply type or a short reply is a ClientError
+PASS  get_certificate: an invalid Andrew ID is refused locally, before connecting
+PASS  read_message: default limit is still 1 MiB; max_payload=4096 refuses a larger reply
+PASS  op_get_certificate: the fixture verifies; no certificate gives None
+PASS  op_get_certificate: tampered, LF-ending and wrong-username certificates are rejected
+PASS  op_encrypt_aes_key: no certificate or a rejected one generates nothing
+PASS  op_encrypt_aes_key: verified certificate -> 44-character key and a 154-byte El Gamal file; every run is new
+PASS  op_encrypt_aes_key: the encrypted file decrypts (test-only) to the plain key file's text
+PASS  write_certificate: <id>.cert is the certificate byte for byte, no temporary files left
+PASS  write_aes_key_set: certificate, encrypted key and plain key written; plain key is 44 characters with no newline
+PASS  write_aes_key_set: an existing set is replaced as a whole, no backups or temporaries left
+PASS  write_files_together: a failure while writing leaves every existing file untouched
+PASS  write_files_together: a failure while replacing restores the old files, removes new ones and leaves no temporaries
+PASS  write_files_together: plain case writes every file and leaves no .tmp or .bak files
+
+All checks passed.
