@@ -1,6 +1,7 @@
 # Crypto server client: constants, exceptions, framing, AES-GCM, course HMAC,
-# base64/key helpers, the three network requests, file-name helpers, file
-# reading/writing, the op_* wrappers and the Tkinter GUI.
+# base64/key helpers, the four network requests (get_key, decrypt, verify_hmac,
+# get_certificate), file-name helpers, file reading/writing, the op_* wrappers
+# (including the certificate and El Gamal operations) and the Tkinter GUI.
 # Run the GUI with: python crypto_client/client.py
 
 import base64
@@ -9,8 +10,10 @@ import json
 import os
 import queue
 import re
+import secrets
 import socket
 import struct
+import tempfile
 import threading
 import tkinter as tk
 from pathlib import Path
@@ -19,6 +22,9 @@ from tkinter import filedialog, messagebox, ttk
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+import certs
+import elgamal
 
 # ---------------------------------------------------------------- constants
 MAX_PAYLOAD = 1_048_576          # largest payload either way (1 MiB)
@@ -31,7 +37,11 @@ MIN_ENC_SIZE = ENC_OVERHEAD
 KEY_LEN = 32
 TIMEOUT = 30                     # seconds, connect and read
 DEFAULT_PORT = 8080
-USERNAME_RE = re.compile(r"[A-Za-z0-9_.\-]{1,32}")
+USERNAME_RE = re.compile(r"[A-Za-z0-9_.\-]{1,32}")      # server username (dot allowed)
+CERT_USERNAME_RE = certs.CERT_USERNAME_RE                # Andrew ID (no dot)
+MAX_CERT_REPLY = 4096            # largest get_certificate reply payload
+NO_CERT_DETAIL = "no certificate for that user"
+NO_CERT_MESSAGE = "No certificate for that user"
 UNEXPECTED_REPLY = "Unexpected reply from server."
 
 
@@ -74,8 +84,9 @@ def build_message(msg_type, username, extra=None, payload=b""):
     return struct.pack(">I", len(header_bytes)) + header_bytes + payload
 
 
-def read_message(sock):
-    """Read one reply from sock. Returns (header dict, payload bytes)."""
+def read_message(sock, max_payload=MAX_PAYLOAD):
+    """Read one reply from sock. Returns (header dict, payload bytes). A reply
+    that declares a payload over max_payload is refused before it is read."""
     (header_len,) = struct.unpack(">I", recv_exact(sock, 4))
     if header_len > MAX_HEADER:
         raise ClientError(UNEXPECTED_REPLY)
@@ -87,7 +98,7 @@ def read_message(sock):
         raise ClientError(UNEXPECTED_REPLY)
     payload_len = header.get("payload_len", 0)
     if (not isinstance(payload_len, int) or isinstance(payload_len, bool)
-            or payload_len < 0 or payload_len > MAX_PAYLOAD):
+            or payload_len < 0 or payload_len > max_payload):
         raise ClientError(UNEXPECTED_REPLY)
     return header, recv_exact(sock, payload_len)
 
@@ -175,17 +186,19 @@ def _clean_detail(detail):
     return "".join(ch for ch in detail if ch.isprintable())[:200]
 
 
-def exchange(host, port, msg_type, username, extra, payload, expect):
+def exchange(host, port, msg_type, username, extra, payload, expect,
+             max_payload=MAX_PAYLOAD):
     """One request on one connection. Returns (reply header, reply payload).
 
     Raises ServerError for an "error" reply and ClientError for anything else
-    that goes wrong, including a reply whose type is not `expect`.
+    that goes wrong, including a reply whose type is not `expect` and a reply
+    payload over max_payload.
     """
     message = build_message(msg_type, username, extra, payload)
     try:
         with socket.create_connection((host, port), timeout=TIMEOUT) as sock:
             sock.sendall(message)
-            header, data = read_message(sock)
+            header, data = read_message(sock, max_payload)
     except socket.timeout:
         raise ClientError("Timed out waiting for the server.") from None
     except socket.gaierror:
@@ -241,6 +254,23 @@ def request_verify(host, port, username, key, mac, data):
     if result == "FAILED":
         return False
     raise ClientError(UNEXPECTED_REPLY)
+
+
+def request_get_certificate(host, port, username, cert_username):
+    """Send get_certificate. Returns the certificate bytes exactly as
+    received, or None when the server has no certificate for that user. The
+    reply payload is capped at MAX_CERT_REPLY bytes. Does not verify anything."""
+    if not CERT_USERNAME_RE.fullmatch(cert_username):
+        raise ClientError("Andrew ID must be 1-32 characters from A-Z a-z 0-9 _ -")
+    try:
+        _, data = exchange(host, port, "get_certificate", username,
+                           {"cert_username": cert_username}, b"",
+                           "certificate_result", max_payload=MAX_CERT_REPLY)
+    except ServerError as exc:
+        if exc.detail == NO_CERT_DETAIL:
+            return None
+        raise
+    return data
 
 
 # ---------------------------------------------------------------- file names
@@ -301,6 +331,42 @@ def hmac_paths(path):
     return path.with_name(path.name + ".hmac"), path.with_name(path.name + ".hmackey")
 
 
+def validate_andrew_id(text, label):
+    """Trim whitespace, keep the case, require 1-32 characters from
+    A-Z a-z 0-9 _ - (no dot). `label` names the field in the error."""
+    text = text.strip()
+    if not CERT_USERNAME_RE.fullmatch(text):
+        raise ClientError("%s must be 1-32 characters from A-Z a-z 0-9 _ -" % label)
+    return text
+
+
+def cert_path(folder, andrew_id):
+    """<folder>/<andrewid>.cert"""
+    return Path(folder) / (validate_andrew_id(andrew_id, "Andrew ID") + ".cert")
+
+
+def encrypted_key_path(folder, recipient, sender):
+    """<folder>/<recipient>_<sender>_encrypted_AES_key.txt"""
+    name = "%s_%s_encrypted_AES_key.txt" % (validate_andrew_id(recipient, "Recipient Andrew ID"),
+                                            validate_andrew_id(sender, "My Andrew ID"))
+    return Path(folder) / name
+
+
+def plain_key_path(folder, recipient, sender):
+    """<folder>/<recipient>_<sender>_plain_AES_key.txt (never uploaded)"""
+    name = "%s_%s_plain_AES_key.txt" % (validate_andrew_id(recipient, "Recipient Andrew ID"),
+                                        validate_andrew_id(sender, "My Andrew ID"))
+    return Path(folder) / name
+
+
+def key_set_paths(folder, recipient, sender):
+    """The three files written for one encrypted AES key, as one set:
+    (certificate, encrypted key, plain key)."""
+    return (cert_path(folder, recipient),
+            encrypted_key_path(folder, recipient, sender),
+            plain_key_path(folder, recipient, sender))
+
+
 # ------------------------------------------------------- file read and write
 def _os_message(action, path, exc):
     return "%s %s: %s" % (action, Path(path).name, exc.strerror or type(exc).__name__)
@@ -346,6 +412,63 @@ def read_b64_file(path):
     """Read a .key, .hmac or .hmackey file. Strips surrounding whitespace and
     requires strict standard base64 that decodes to exactly 32 bytes."""
     return decode_key_text(_read_bytes(path), "File " + Path(path).name)
+
+
+def write_files_together(items):
+    """Write every (path, bytes) pair, or none of them. Each file is first
+    written to a temporary name beside its target, then the targets are
+    replaced; if anything fails, files already replaced are put back and the
+    temporaries are removed, so the folder is left as it was. Raises
+    ClientError naming the file that failed."""
+    items = [(Path(path), data) for path, data in items]
+    temps = []                       # (temporary path, target)
+    backups = []                     # (backup path, target): originals moved aside
+    new_targets = []                 # targets that did not exist before
+    current = None
+    try:
+        for path, data in items:
+            current = path
+            fd, name = tempfile.mkstemp(dir=str(path.parent), prefix="." + path.name + ".",
+                                        suffix=".tmp")
+            temps.append((Path(name), path))
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(data)
+        for tmp, path in temps:
+            current = path
+            existed = path.exists()
+            if path.is_file():
+                fd, name = tempfile.mkstemp(dir=str(path.parent), prefix="." + path.name + ".",
+                                            suffix=".bak")
+                os.close(fd)
+                os.replace(path, name)
+                backups.append((Path(name), path))
+            os.replace(tmp, path)
+            if not existed:
+                new_targets.append(path)
+    except Exception as exc:
+        for path in new_targets:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+        for backup, path in backups:
+            try:
+                os.replace(backup, path)
+            except OSError:
+                pass
+        for tmp, _ in temps:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+        if isinstance(exc, OSError):
+            raise ClientError(_os_message("Cannot write", current, exc)) from None
+        raise
+    for backup, _ in backups:
+        try:
+            backup.unlink()
+        except OSError:
+            pass
 
 
 def files_identical(path_a, path_b):
@@ -434,6 +557,47 @@ def op_verify(host, port, username, path, key, mac):
     """Checks the file locally, sends it to the server. True = VERIFIED."""
     data = read_input_file(path, MAX_PAYLOAD, "File")
     return request_verify(host, port, username, key, mac, data)
+
+
+def op_get_certificate(host, port, username, cert_id, ca):
+    """Fetch a certificate and run the five checks. Returns a VerifiedCert,
+    or None if the server has no certificate for that user. Raises
+    certs.CertRejected if a check fails. Writes nothing."""
+    data = request_get_certificate(host, port, username, cert_id)
+    if data is None:
+        return None
+    return certs.verify_certificate(data, cert_id, ca)
+
+
+def op_encrypt_aes_key(host, port, username, recipient, ca):
+    """Fetch and verify the recipient's certificate, and only then generate a
+    random AES key and El Gamal encrypt its base64 text under the verified
+    public key. Returns None if there is no certificate, otherwise a dict with
+    "cert" (the certificate bytes), "plain_key" (the 44 characters, as bytes)
+    and "encrypted" (the El Gamal file). Writes nothing. Raises
+    certs.CertRejected before anything is generated."""
+    cert = op_get_certificate(host, port, username, recipient, ca)
+    if cert is None:
+        return None
+    key_text = encode_b64(secrets.token_bytes(KEY_LEN))
+    encrypted = elgamal.encrypt_key_text(key_text, cert.public_key, ca.p, ca.alpha)
+    return {"cert": cert.raw, "plain_key": key_text.encode("ascii"), "encrypted": encrypted}
+
+
+def write_certificate(cert, folder):
+    """Save a VerifiedCert byte for byte as <folder>/<andrewid>.cert."""
+    path = cert_path(folder, cert.username)
+    write_files_together([(path, cert.raw)])
+    return path
+
+
+def write_aes_key_set(result, recipient, sender, folder):
+    """Write the certificate, the encrypted key and the plain key together
+    (all or none). `result` is what op_encrypt_aes_key returned. Returns the
+    three paths in that order."""
+    paths = key_set_paths(folder, recipient, sender)
+    write_files_together(zip(paths, (result["cert"], result["encrypted"], result["plain_key"])))
+    return paths
 
 
 # ------------------------------------------------------------------------ GUI
