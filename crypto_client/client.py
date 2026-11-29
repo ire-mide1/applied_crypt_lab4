@@ -617,8 +617,10 @@ def validate_connection(host, port_text, username):
 
 
 ALL_FILES = ("All files", "*.*")
-OPERATIONS = ["Get AES Key", "Encrypt", "Decrypt", "Get HMAC Key", "Compute HMAC", "Verify HMAC"]
-# For each operation: a hint, and its file fields as (key, label, file types).
+OPERATIONS = ["Get AES Key", "Encrypt", "Decrypt", "Get HMAC Key", "Compute HMAC", "Verify HMAC",
+              "Get Certificate", "Encrypt AES Key for User"]
+# For each operation: a hint, and its fields as (key, label, file types).
+# A field whose file types are None is a plain text field with no Browse button.
 PANELS = {
     "Get AES Key": ("Gets a new AES key from the server and keeps it in memory.", []),
     "Encrypt": ("Encrypts a file locally with the AES key. Run asks where to save it.",
@@ -636,6 +638,16 @@ PANELS = {
                      ("hmac", "HMAC file (.hmac):", [("HMAC files", "*.hmac"), ALL_FILES]),
                      ("hmackey", "HMAC key file (.hmackey):",
                       [("HMAC key files", "*.hmackey"), ALL_FILES])]),
+    "Get Certificate": ("Fetches a user's certificate from the server and verifies the CA's "
+                        "signature on it. Run asks for a folder; the certificate is saved there "
+                        "as <andrewid>.cert only if every check passes.",
+                        [("id", "Andrew ID:", None)]),
+    "Encrypt AES Key for User": ("Fetches and verifies the recipient's certificate, generates a "
+                                 "random AES key and El Gamal encrypts it under their public key. "
+                                 "Run asks for a folder for the certificate, the encrypted key "
+                                 "(upload this one) and the plain key (keep it local). The key is "
+                                 "never shown.",
+                                 [("recipient", "Recipient Andrew ID:", None)]),
 }
 STATUS_COLOURS = {"verified": "#008000", "failed": "#cc0000", "error": "black", "info": "black"}
 
@@ -654,7 +666,11 @@ class App:
             "Get HMAC Key": lambda: self.do_get_key("hmac"),
             "Compute HMAC": self.do_compute_hmac,
             "Verify HMAC": self.do_verify,
+            "Get Certificate": self.do_get_certificate,
+            "Encrypt AES Key for User": self.do_encrypt_aes_key,
         }
+        self.ca = None                 # CA information, loaded once at startup
+        self.ca_error = None
         root.title("Crypto Server Client")
         root.minsize(640, 260)
 
@@ -676,6 +692,10 @@ class App:
                              state="readonly", width=22)
         combo.grid(row=1, column=1, columnspan=2, sticky="w", padx=(2, 10), pady=(8, 0))
         combo.bind("<<ComboboxSelected>>", lambda event: self.on_operation_change())
+        self.my_id = tk.StringVar()
+        tk.Label(bar, text="My Andrew ID:").grid(row=1, column=4, sticky="e", pady=(8, 0))
+        tk.Entry(bar, textvariable=self.my_id, width=18).grid(row=1, column=5, padx=2,
+                                                              pady=(8, 0))
 
         # one panel per operation; only the selected one is shown
         self.op_area = tk.Frame(root)
@@ -692,6 +712,7 @@ class App:
         self.status = tk.Label(root, text="", anchor="w", justify="left", wraplength=620)
         self.status.pack(fill="x", side="bottom", padx=8, pady=8)
 
+        self.load_ca()
         self.root.after(100, self.poll_queue)
 
     def build_panel(self, op):
@@ -705,9 +726,10 @@ class App:
             self.vars[(op, key)] = var
             tk.Label(panel, text=label).grid(row=row, column=0, sticky="e")
             tk.Entry(panel, textvariable=var, width=52).grid(row=row, column=1, padx=4, pady=2)
-            tk.Button(panel, text="Browse...",
-                      command=lambda o=op, k=key, t=filetypes, l=label: self.browse(o, k, t, l)
-                      ).grid(row=row, column=2)
+            if filetypes is not None:            # plain text fields have no Browse button
+                tk.Button(panel, text="Browse...",
+                          command=lambda o=op, k=key, t=filetypes, l=label: self.browse(o, k, t, l)
+                          ).grid(row=row, column=2)
             row += 1
         run = tk.Button(panel, text="Run", width=10, command=self.run_selected)
         run.grid(row=row, column=1, sticky="w", padx=4, pady=(8, 0))
@@ -741,7 +763,9 @@ class App:
             if exc.detail:
                 text += " (%s)" % exc.detail
             self.set_status(text, "error")
-        elif isinstance(exc, ClientError):
+        elif isinstance(exc, certs.CertRejected):
+            self.set_status(str(exc), "failed")      # "Certificate REJECTED (<check>): ..."
+        elif isinstance(exc, (ClientError, certs.CAFileError, elgamal.ElGamalError)):
             self.set_status(str(exc), "error")
         else:
             self.set_status("Unexpected internal error (%s)" % type(exc).__name__, "error")
@@ -925,6 +949,70 @@ class App:
                 self.set_status("HMAC did not match", "failed")
 
         self.start_worker(op_verify, (host, port, user, src, key, mac), done)
+
+    # --- certificate operations
+    def load_ca(self):
+        """Load Pre_installed_CA_information.txt once. On failure, keep the
+        message: the two certificate operations show it, the others still work."""
+        try:
+            self.ca = certs.load_ca_info()
+        except certs.CAFileError as exc:
+            self.ca_error = str(exc)
+        except Exception as exc:
+            self.ca_error = "Could not load the CA file (%s)" % type(exc).__name__
+        if self.ca_error:
+            self.set_status(self.ca_error, "error")
+
+    def require_ca(self):
+        if self.ca is None:
+            raise ClientError(self.ca_error or "The CA file is not loaded.")
+        return self.ca
+
+    def do_get_certificate(self):
+        ca = self.require_ca()
+        host, port, user = self.connection()
+        cert_id = validate_andrew_id(self.field_text("Get Certificate", "id"), "Andrew ID")
+        folder = filedialog.askdirectory(title="Choose the folder for the certificate")
+        if not folder:
+            raise Cancelled()
+        self.confirm_replace([cert_path(folder, cert_id)])
+
+        def done(cert):
+            if cert is None:
+                self.set_status(NO_CERT_MESSAGE, "info")
+                return
+            path = write_certificate(cert, folder)
+            self.set_status("Certificate VERIFIED for %s. Saved %s." % (cert.username, path.name),
+                            "verified")
+
+        self.start_worker(op_get_certificate, (host, port, user, cert_id, ca), done)
+
+    def do_encrypt_aes_key(self):
+        ca = self.require_ca()
+        host, port, user = self.connection()
+        recipient = validate_andrew_id(self.field_text("Encrypt AES Key for User", "recipient"),
+                                       "Recipient Andrew ID")
+        if not self.my_id.get().strip():              # fill My Andrew ID from Username
+            self.my_id.set(user)
+        sender = validate_andrew_id(self.my_id.get(), "My Andrew ID")
+        folder = filedialog.askdirectory(title="Choose the folder for the key files")
+        if not folder:
+            raise Cancelled()
+        self.confirm_replace(
+            list(key_set_paths(folder, recipient, sender)),
+            "All three files are replaced together. A new plain key will no longer match "
+            "an encrypted key you have already sent.")
+
+        def done(result):
+            if result is None:
+                self.set_status(NO_CERT_MESSAGE, "info")
+                return
+            cert_file, enc_file, plain_file = write_aes_key_set(result, recipient, sender, folder)
+            self.set_status("Certificate verified. Encrypted AES key for %s. Wrote %s, %s and %s. "
+                            "Upload only %s." % (recipient, cert_file.name, enc_file.name,
+                                                 plain_file.name, enc_file.name), "info")
+
+        self.start_worker(op_encrypt_aes_key, (host, port, user, recipient, ca), done)
 
 
 def main():
