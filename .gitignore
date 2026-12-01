@@ -2,3 +2,4 @@ __pycache__/
 *.pyc
 my_private_key.txt
 *_plain_AES_key.txt
+*_decrypted.txt
