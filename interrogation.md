@@ -169,4 +169,5 @@ Claude read `crypto_message_spec_v3.md`, `Requirements_v1.md` and the existing c
 | The public key range is 2 to p − 2, not the spec's 1 to p − 1. | β = 1 and β = p − 1 leak the key (Round 1, Q20). |
 | The plain key file is named `…_plain_AES_key.txt`. | Avoids an ignore pattern hiding the encrypted file (Round 1, E). |
 | Key files `*_plain_AES_key.txt` are not committed. | Keys should not be stored in a repository. |
-| The GUI step was written in a separate Claude chat. | The Claude Code credit ran out; the GUI follows `design_v1.md` section 3–section 4 and I tested it myself. |
+| The GUI step was written in a separate Claude chat. | The Claude Code credit ran out; the GUI follows `design_v1.md` sections 3 and 4 and I tested it myself. |
+| Added Decrypt AES Key with `test_decrypt.py`. | Not required by the lab sheet, but needed to check keys classmates send me, so we can test each other's work. |
