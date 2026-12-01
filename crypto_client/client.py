@@ -346,8 +346,8 @@ def cert_path(folder, andrew_id):
 
 
 def encrypted_key_path(folder, recipient, sender):
-    """<folder>/<recipient>_<sender>_encrypted_AES_key.txt"""
-    name = "%s_%s_encrypted_AES_key.txt" % (validate_andrew_id(recipient, "Recipient Andrew ID"),
+    """<folder>/<recipient>_<sender>_AES_enc_key.txt"""
+    name = "%s_%s_AES_enc_key.txt" % (validate_andrew_id(recipient, "Recipient Andrew ID"),
                                             validate_andrew_id(sender, "My Andrew ID"))
     return Path(folder) / name
 
@@ -618,7 +618,60 @@ def validate_connection(host, port_text, username):
 
 ALL_FILES = ("All files", "*.*")
 OPERATIONS = ["Get AES Key", "Encrypt", "Decrypt", "Get HMAC Key", "Compute HMAC", "Verify HMAC",
-              "Get Certificate", "Encrypt AES Key for User"]
+              "Get Certificate", "Encrypt AES Key for User", "Decrypt AES Key"]
+# The Lab buttons choose which operations the dropdown offers.
+LAB_OPERATIONS = {"Lab 3": OPERATIONS[:6], "Lab 4": OPERATIONS[6:]}
+DEFAULT_LAB = "Lab 4"
+# The Lab 4 operations save their files here: <repo root>/Results
+RESULTS_DIR = Path(__file__).resolve().parent.parent / "Results"
+
+
+def read_private_key(path, p):
+    """Read my El Gamal private key a: one whole number from 1 to p - 2."""
+    text = _read_bytes(path).decode("ascii", errors="replace").strip()
+    if not (text.isdigit() and 1 <= int(text) <= p - 2):
+        raise ClientError("The private key file must hold one whole number from 1 to p - 2.")
+    return int(text)
+
+
+def decrypt_key_text_file(data, a, p):
+    """Undo the El Gamal encryption of an AES key file (11 lines of base64,
+    each sigma then y2, 4 bytes each, big-endian) with private key a.
+    For each group: delta = sigma^a mod p, x = y2 * delta^-1 mod p.
+    Returns the 44-character base64 key text as bytes."""
+    try:
+        lines = [line.strip() for line in data.decode("ascii").splitlines() if line.strip()]
+    except UnicodeDecodeError:
+        raise ClientError("The encrypted key file is not plain text.") from None
+    if len(lines) != 11:
+        raise ClientError("The encrypted key file must have 11 lines (found %d)." % len(lines))
+    key_text = b""
+    for number, line in enumerate(lines, 1):
+        try:
+            raw = base64.b64decode(line, validate=True)
+        except (binascii.Error, ValueError):
+            raise ClientError("Line %d of the encrypted key file is not valid base64." % number) from None
+        sigma, y2 = int.from_bytes(raw[:4], "big"), int.from_bytes(raw[4:], "big")
+        if len(raw) != 8 or not (1 <= sigma < p and 1 <= y2 < p):
+            raise ClientError("Line %d of the encrypted key file is not a valid group." % number)
+        delta = pow(sigma, a, p)
+        x = y2 * pow(delta, -1, p) % p
+        key_text += x.to_bytes(4, "big")
+    try:
+        decode_key_text(key_text, "Decrypted key")
+    except ClientError:
+        raise ClientError("The result is not a valid AES key: the file was not encrypted for "
+                          "this private key, or it is damaged.") from None
+    return key_text
+
+
+def results_folder():
+    """The Results folder in the repo root, created if it does not exist yet."""
+    try:
+        RESULTS_DIR.mkdir(exist_ok=True)
+    except OSError as exc:
+        raise ClientError(_os_message("Cannot create", RESULTS_DIR, exc)) from None
+    return RESULTS_DIR
 # For each operation: a hint, and its fields as (key, label, file types).
 # A field whose file types are None is a plain text field with no Browse button.
 PANELS = {
@@ -638,15 +691,20 @@ PANELS = {
                      ("hmac", "HMAC file (.hmac):", [("HMAC files", "*.hmac"), ALL_FILES]),
                      ("hmackey", "HMAC key file (.hmackey):",
                       [("HMAC key files", "*.hmackey"), ALL_FILES])]),
+    "Decrypt AES Key": ("Decrypts an El Gamal encrypted AES key file sent to you, using your "
+                        "private key. The recovered key is saved in the Results folder as "
+                        "<file name>_decrypted.txt and is never shown in the window.",
+                        [("enc", "Encrypted key file:", [("Text files", "*.txt"), ALL_FILES]),
+                         ("priv", "My private key file:", [("Text files", "*.txt"), ALL_FILES])]),
     "Get Certificate": ("Fetches a user's certificate from the server and verifies the CA's "
-                        "signature on it. Run asks for a folder; the certificate is saved there "
-                        "as <andrewid>.cert only if every check passes.",
+                        "signature on it. The certificate is saved in the Results folder as "
+                        "<andrewid>.cert only if every check passes.",
                         [("id", "Andrew ID:", None)]),
     "Encrypt AES Key for User": ("Fetches and verifies the recipient's certificate, generates a "
                                  "random AES key and El Gamal encrypts it under their public key. "
-                                 "Run asks for a folder for the certificate, the encrypted key "
-                                 "(upload this one) and the plain key (keep it local). The key is "
-                                 "never shown.",
+                                 "The certificate, the encrypted key (upload this one) and the "
+                                 "plain key (keep it local) are saved in the Results folder. The "
+                                 "key is never shown.",
                                  [("recipient", "Recipient Andrew ID:", None)]),
 }
 STATUS_COLOURS = {"verified": "#008000", "failed": "#cc0000", "error": "black", "info": "black"}
@@ -668,6 +726,7 @@ class App:
             "Verify HMAC": self.do_verify,
             "Get Certificate": self.do_get_certificate,
             "Encrypt AES Key for User": self.do_encrypt_aes_key,
+            "Decrypt AES Key": self.do_decrypt_aes_key,
         }
         self.ca = None                 # CA information, loaded once at startup
         self.ca_error = None
@@ -686,16 +745,24 @@ class App:
         tk.Entry(bar, textvariable=self.port, width=7).grid(row=0, column=3, padx=(2, 10))
         tk.Label(bar, text="Username:").grid(row=0, column=4, sticky="e")
         tk.Entry(bar, textvariable=self.user, width=18).grid(row=0, column=5, padx=2)
-        self.operation = tk.StringVar(value=OPERATIONS[0])
-        tk.Label(bar, text="Operation:").grid(row=1, column=0, sticky="e", pady=(8, 0))
-        combo = ttk.Combobox(bar, textvariable=self.operation, values=OPERATIONS,
-                             state="readonly", width=22)
-        combo.grid(row=1, column=1, columnspan=2, sticky="w", padx=(2, 10), pady=(8, 0))
-        combo.bind("<<ComboboxSelected>>", lambda event: self.on_operation_change())
+        # Lab buttons: each shows only that lab's operations in the dropdown
+        self.lab = tk.StringVar(value=DEFAULT_LAB)
+        tk.Label(bar, text="Lab:").grid(row=1, column=0, sticky="e", pady=(8, 0))
+        lab_buttons = tk.Frame(bar)
+        lab_buttons.grid(row=1, column=1, columnspan=2, sticky="w", padx=(2, 10), pady=(8, 0))
+        for lab in LAB_OPERATIONS:
+            tk.Radiobutton(lab_buttons, text=lab, value=lab, variable=self.lab, indicatoron=0,
+                           width=8, command=self.on_lab_change).pack(side="left", padx=(0, 4))
         self.my_id = tk.StringVar()
         tk.Label(bar, text="My Andrew ID:").grid(row=1, column=4, sticky="e", pady=(8, 0))
         tk.Entry(bar, textvariable=self.my_id, width=18).grid(row=1, column=5, padx=2,
                                                               pady=(8, 0))
+        self.operation = tk.StringVar(value=LAB_OPERATIONS[DEFAULT_LAB][0])
+        tk.Label(bar, text="Operation:").grid(row=2, column=0, sticky="e", pady=(8, 0))
+        self.combo = ttk.Combobox(bar, textvariable=self.operation,
+                                  values=LAB_OPERATIONS[DEFAULT_LAB], state="readonly", width=22)
+        self.combo.grid(row=2, column=1, columnspan=2, sticky="w", padx=(2, 10), pady=(8, 0))
+        self.combo.bind("<<ComboboxSelected>>", lambda event: self.on_operation_change())
 
         # one panel per operation; only the selected one is shown
         self.op_area = tk.Frame(root)
@@ -735,6 +802,13 @@ class App:
         run.grid(row=row, column=1, sticky="w", padx=4, pady=(8, 0))
         self.run_buttons.append(run)
         return panel
+
+    def on_lab_change(self):
+        """Show only the chosen lab's operations and select the first one."""
+        operations = LAB_OPERATIONS[self.lab.get()]
+        self.combo.config(values=operations)
+        self.operation.set(operations[0])
+        self.on_operation_change()
 
     def on_operation_change(self):
         if self.current is not None:
@@ -972,9 +1046,7 @@ class App:
         ca = self.require_ca()
         host, port, user = self.connection()
         cert_id = validate_andrew_id(self.field_text("Get Certificate", "id"), "Andrew ID")
-        folder = filedialog.askdirectory(title="Choose the folder for the certificate")
-        if not folder:
-            raise Cancelled()
+        folder = results_folder()
         self.confirm_replace([cert_path(folder, cert_id)])
 
         def done(cert):
@@ -995,9 +1067,7 @@ class App:
         if not self.my_id.get().strip():              # fill My Andrew ID from Username
             self.my_id.set(user)
         sender = validate_andrew_id(self.my_id.get(), "My Andrew ID")
-        folder = filedialog.askdirectory(title="Choose the folder for the key files")
-        if not folder:
-            raise Cancelled()
+        folder = results_folder()
         self.confirm_replace(
             list(key_set_paths(folder, recipient, sender)),
             "All three files are replaced together. A new plain key will no longer match "
@@ -1013,6 +1083,18 @@ class App:
                                                  plain_file.name, enc_file.name), "info")
 
         self.start_worker(op_encrypt_aes_key, (host, port, user, recipient, ca), done)
+
+    def do_decrypt_aes_key(self):
+        ca = self.require_ca()
+        enc = self.path("Decrypt AES Key", "enc", "Choose the encrypted key file.")
+        priv = self.path("Decrypt AES Key", "priv", "Choose your private key file.")
+        data = read_input_file(enc, MAX_CERT_REPLY, "Encrypted key file")
+        a = read_private_key(priv, ca.p)
+        key_text = decrypt_key_text_file(data, a, ca.p)
+        out = results_folder() / (enc.stem + "_decrypted.txt")
+        self.confirm_replace([out])
+        write_files_together([(out, key_text)])
+        self.set_status("Decrypted the AES key in %s. Saved %s." % (enc.name, out.name), "verified")
 
 
 def main():
