@@ -26,30 +26,11 @@ applied_crypt_lab4/
 
 | Screenshot | What it shows |
 |---|---|
-| [01_cert_verified.png](Results/01_cert_verified.png) | The professor's certificate (`mperkin2`) is genuine |
-| [02_no_certificate.png](Results/02_no_certificate.png) | A user with no certificate gets a clear answer |
-| [03_aes_key_encrypted.png](Results/03_aes_key_encrypted.png) | An AES key locked for `mperkin2` |
-| [04_ca_key_loaded.png](Results/04_ca_key_loaded.png) | The professor's public key read from the CA file |
-| [05_aes_key_decrypted.png](Results/05_aes_key_decrypted.png) | A key a classmate sent me, unlocked with my private key |
-| [06_classmate_confirmed.png](Results/06_classmate_confirmed.png) | A classmate confirming they unlocked my key |
-| [07_my_decryption_confirmed.png](Results/07_my_decryption_confirmed.png) | A classmate confirming I unlocked their key correctly |
+| [01_cert_verified.png](Results\Screenshots\mperkin_certicate_verified.png) | The professor's certificate is genuine |
+| [02_no_certificate.png](Results\Screenshots\no_certificate_for_invalid_user.png) | An invalid user gets a no certificate answer |
+| [03_aes_key_encrypted.png](Results\Screenshots\encrypted_aes_key_obed.png) | An AES key locked for classmate |
+| [04_ca_key_loaded.png](Results\Screenshots\CA_key_verifying_certificate.png) | The professor's public key read from the CA file |
+| [05_aes_key_decrypted.png](Results\Screenshots\decryptyed_key_sent_to _me.png) | A key a classmate sent me, unlocked with my private key |
 
-### Files
-
-| File | What it is |
-|---|---|
-| [mperkin2.cert](Results/mperkin2.cert) | The professor's certificate, checked and saved |
-| [mperkin2_ioyelaja_AES_enc_key.txt](Results/mperkin2_ioyelaja_AES_enc_key.txt) | The AES key I locked for the professor (uploaded to the shared Drive) |
-| `<classmate>_ioyelaja_AES_enc_key.txt` | Keys I locked for classmates |
-| `ioyelaja_<classmate>_AES_enc_key.txt` | Keys classmates locked for me |
-
-### Test results
-
-| File | What was tested |
-|---|---|
-| [test_certs_output.txt](Results/test_certs_output.txt) | The five certificate checks |
-| [test_elgamal_output.txt](Results/test_elgamal_output.txt) | El Gamal locking, including a known-answer test |
-| [test_cert_files_output.txt](Results/test_cert_files_output.txt) | File names and saving |
-| [real_server_certs_output.txt](Results/real_server_certs_output.txt) | Getting and checking `mperkin2`'s certificate from the real server |
 
 Unlocked keys, my private key and the plain AES keys are kept out of the repository on purpose. The server IP and username are hidden in the screenshots.
